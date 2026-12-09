@@ -1,10 +1,11 @@
 /************************************************************
  * ANALISIS 8: MAPA DE CALOR DE DEMANDA HORARIA
  *
- * Menú propio: "Mapa de Calor Horario".
+ * Submenú "Mapa de Calor Horario" dentro de "Revisiones Horario".
  *
  * Cuenta, para cada día (Lunes..Viernes) y banda horaria
- * (08:30-09:20, 09:30-10:20, 10:30-11:20, ...), cuántas actividades
+ * (08:30-09:20, 09:30-10:20, 10:30-11:20, ... hasta 18:30-19:20;
+ * los bloques de 19:30 en adelante no se consideran), cuántas actividades
  * semanales programadas la ocupan. Una actividad ocupa una banda si
  * su horario se superpone con ella (CLAS 10:30-13:20 ocupa 3 bandas).
  *
@@ -17,8 +18,13 @@
  *      - Cupos en sala (suma de cupos de las secciones en la banda)
  * 2) Mapa de calor por sala especial → hoja MAPA CALOR SALAS ESP,
  *    un bloque por cada sala especial solicitada en CLAS/AYUD/LAB.
+ * 3) Mapa de calor salas de computación → hoja MAPA CALOR SALAS COMP,
+ *    un bloque con todas las salas de computación (COMPUTER_ROOMS) y
+ *    uno por cada sala. Son salas únicas: más de 1 en una celda es tope.
  *
- * Cada celda trae una nota con las secciones que la ocupan.
+ * Cada celda trae una nota con el nombre y sección de las asignaturas
+ * que la ocupan. En el mapa general, la nota parte indicando qué salas
+ * de computación se demandan en ese bloque.
  *
  * Reglas:
  * - Solo filas con CURSO MANDANTE = "SI" (una liga = una sala).
@@ -33,6 +39,7 @@
 const MAPA_CALOR_CONFIG = {
   OUTPUT_GENERAL: 'MAPA CALOR HORARIO',
   OUTPUT_SALAS: 'MAPA CALOR SALAS ESP',
+  OUTPUT_COMP: 'MAPA CALOR SALAS COMP',
 
   // Bandas horarias (módulos de 50 minutos).
   BANDS: [
@@ -46,12 +53,16 @@ const MAPA_CALOR_CONFIG = {
     { start: '15:30', end: '16:20' },
     { start: '16:30', end: '17:20' },
     { start: '17:30', end: '18:20' },
-    { start: '18:30', end: '19:20' },
-    { start: '19:30', end: '20:20' },
-    { start: '20:30', end: '21:20' }
+    { start: '18:30', end: '19:20' }
   ],
 
+  // Salas de computación (se agrupan por nombre normalizado).
+  COMPUTER_ROOMS: ['L.COMP-01', 'L.COMP-02', 'COMP-01', 'COMP-02'],
+
   TYPES: ['CLAS', 'AYUD', 'LABT'],
+
+  // Actividades que parten a esta hora o después no se consideran.
+  CUTOFF_START: '19:30',
 
   // Colores del degradado: mínimo → medio → máximo.
   COLOR_MIN: '#FFFFFF',
@@ -66,11 +77,12 @@ const MAPA_CALOR_CONFIG = {
  * MENÚ
  ************************************************************/
 
-function agregarMenuMapaCalorHorario_(ui) {
-  ui.createMenu('Mapa de Calor Horario')
+// Submenú que se agrega dentro de "Revisiones Horario" (ver onOpen en Código.gs).
+function crearSubmenuMapaCalorHorario_(ui) {
+  return ui.createMenu('Mapa de Calor Horario')
     .addItem('Generar mapa de calor general', 'generarMapaCalorHorario')
     .addItem('Generar mapa de calor por sala especial', 'generarMapaCalorSalasEspeciales')
-    .addToUi();
+    .addItem('Generar mapa de calor salas de computación', 'generarMapaCalorSalasComputacion');
 }
 
 /************************************************************
@@ -103,7 +115,48 @@ function generarMapaCalorHorario() {
   let row = 4;
   blocks.forEach(b => {
     const acts = data.activities.filter(b.filter);
-    row = writeHeatmapBlock_(out, row, b.title, buildHeatmapMatrix_(acts, b.weight)) + 2;
+    const matrix = buildHeatmapMatrix_(acts, b.weight, { showComputerRooms: true });
+    row = writeHeatmapBlock_(out, row, b.title, matrix) + 2;
+  });
+
+  formatMapaSheet_(out);
+  ss.setActiveSheet(out);
+}
+
+/************************************************************
+ * MAPA SALAS DE COMPUTACIÓN
+ ************************************************************/
+
+function generarMapaCalorSalasComputacion() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const data = leerActividadesSemanalesMapa_();
+
+  const compKeys = MAPA_CALOR_CONFIG.COMPUTER_ROOMS.map(normalizeRoom_);
+  const compActs = data.activities.filter(a => a.roomKey && compKeys.includes(a.roomKey));
+
+  const out = getOrResetMapaSheet_(ss, MAPA_CALOR_CONFIG.OUTPUT_COMP);
+  writeMapaHeader_(out, 'Mapa de calor de salas de computación (CLAS + AYUD + LAB/TALLER)', data);
+  out.getRange(3, 1).setValue(
+    'Cada sala de computación es única: un valor mayor a 1 en su bloque indica un tope de sala.'
+  ).setFontColor('#990000');
+
+  let row = 5;
+  const totalHours = compActs.reduce((s, a) => s + countAcademicBlocks_(a.start, a.end), 0);
+  row = writeHeatmapBlock_(
+    out, row,
+    `Todas las salas de computación (${MAPA_CALOR_CONFIG.COMPUTER_ROOMS.join(', ')}): n° de salas ocupadas (${totalHours} h/sem)`,
+    buildHeatmapMatrix_(compActs, () => 1, { showRoomOnEveryLine: true })
+  ) + 2;
+
+  MAPA_CALOR_CONFIG.COMPUTER_ROOMS.forEach(roomName => {
+    const key = normalizeRoom_(roomName);
+    const acts = compActs.filter(a => a.roomKey === key);
+    const hours = acts.reduce((s, a) => s + countAcademicBlocks_(a.start, a.end), 0);
+    row = writeHeatmapBlock_(
+      out, row,
+      `${roomName}: n° de secciones en sala (${hours} h/sem)`,
+      buildHeatmapMatrix_(acts, () => 1)
+    ) + 2;
   });
 
   formatMapaSheet_(out);
@@ -222,6 +275,7 @@ function leerActividadesSemanalesMapa_() {
 
   const activities = [];
   let mandantes = 0;
+  const cutoff = timeToMinutes_(MAPA_CALOR_CONFIG.CUTOFF_START);
 
   dataRows.forEach((row, localIdx) => {
     if (normalizeText_(row[idx.cursoMandante]) !== 'SI') return;
@@ -237,6 +291,8 @@ function leerActividadesSemanalesMapa_() {
     REV_DAYS.forEach((day, dayIndex) => {
       MAPA_CALOR_CONFIG.TYPES.forEach(type => {
         (weekly[day.key][type] || []).forEach(ev => {
+          // Bloques de 19:30 en adelante no se consideran.
+          if (ev.start >= cutoff) return;
           const col = roomCol[type];
           const roomRaw = col >= 0 ? safeStr_(row[col]) : '';
           const isRoom = !ignored.includes(normalizeText_(roomRaw));
@@ -247,6 +303,7 @@ function leerActividadesSemanalesMapa_() {
             start: ev.start,
             end: ev.end,
             codigo,
+            titulo: safeStr_(row[idx.titulo]) || codigo,
             secciones,
             cupos: cuposByRowKey[rowKey] || 0,
             room: isRoom ? roomRaw : '',
@@ -264,7 +321,15 @@ function leerActividadesSemanalesMapa_() {
  * MATRIZ
  ************************************************************/
 
-function buildHeatmapMatrix_(activities, weightFn) {
+// options.showComputerRooms: la nota parte con las salas de computación demandadas en el bloque
+//   y marca con la sala cada línea que usa una.
+// options.showRoomOnEveryLine: agrega la sala especial a cada línea.
+function buildHeatmapMatrix_(activities, weightFn, options) {
+  const opts = options || {};
+  const compKeys = MAPA_CALOR_CONFIG.COMPUTER_ROOMS.map(normalizeRoom_);
+  const compLabelByKey = {};
+  MAPA_CALOR_CONFIG.COMPUTER_ROOMS.forEach(r => { compLabelByKey[normalizeRoom_(r)] = r; });
+
   const bands = MAPA_CALOR_CONFIG.BANDS.map(b => ({
     label: b.start + '-' + b.end,
     start: timeToMinutes_(b.start),
@@ -273,22 +338,47 @@ function buildHeatmapMatrix_(activities, weightFn) {
 
   const values = bands.map(() => REV_DAYS.map(() => 0));
   const notes = bands.map(() => REV_DAYS.map(() => []));
+  const compRooms = bands.map(() => REV_DAYS.map(() => ({})));
 
   activities.forEach(a => {
+    const isComp = a.roomKey && compKeys.includes(a.roomKey);
+    const roomLabel = isComp ? compLabelByKey[a.roomKey] : a.room;
+
+    let line = `${a.titulo} (sec. ${a.secciones}) ${typeLabel_(a.type)}`;
+    if ((opts.showComputerRooms && isComp) || (opts.showRoomOnEveryLine && a.room)) {
+      line += ` · ${roomLabel}`;
+    }
+
     bands.forEach((band, bi) => {
       if (a.start < band.end && band.start < a.end) {
         values[bi][a.dayIndex] += weightFn(a);
-        notes[bi][a.dayIndex].push(`${a.codigo}-${a.secciones} ${typeLabel_(a.type)}`);
+        notes[bi][a.dayIndex].push(line);
+        if (isComp) {
+          const cr = compRooms[bi][a.dayIndex];
+          cr[roomLabel] = (cr[roomLabel] || 0) + 1;
+        }
       }
     });
   });
 
-  const noteText = notes.map(r => r.map(list => {
+  const noteText = notes.map((r, bi) => r.map((list, di) => {
     if (!list.length) return '';
-    const sorted = list.sort();
+    const sorted = list.sort((x, y) => x.localeCompare(y));
     const shown = sorted.slice(0, MAPA_CALOR_CONFIG.MAX_NOTE_ITEMS);
     const extra = sorted.length - shown.length;
-    return shown.join('\n') + (extra > 0 ? `\n… y ${extra} más` : '');
+    let text = shown.join('\n') + (extra > 0 ? `\n… y ${extra} más` : '');
+
+    if (opts.showComputerRooms) {
+      const cr = compRooms[bi][di];
+      const names = MAPA_CALOR_CONFIG.COMPUTER_ROOMS.filter(n => cr[n]);
+      const header = names.length
+        ? 'Salas de computación demandadas: ' +
+          names.map(n => (cr[n] > 1 ? `${n} (x${cr[n]}, tope)` : n)).join(', ')
+        : 'Salas de computación demandadas: ninguna';
+      text = header + '\n────────\n' + text;
+    }
+
+    return text;
   }));
 
   return { bands, values, notes: noteText };
@@ -313,7 +403,7 @@ function writeMapaHeader_(out, title, data) {
   out.getRange(1, 1).setValue(title).setFontWeight('bold').setFontSize(12);
   out.getRange(2, 1).setValue(
     `Secciones mandantes consideradas: ${data.mandantes}. Una actividad cuenta en cada banda que toca. ` +
-    `Pasa el cursor sobre una celda para ver qué secciones la ocupan. Generado: ` +
+    `Bloques de 19:30 en adelante no se consideran. Pasa el cursor sobre una celda para ver qué asignaturas la ocupan. Generado: ` +
     Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd-MM-yyyy HH:mm')
   ).setFontColor('#666666');
 }
