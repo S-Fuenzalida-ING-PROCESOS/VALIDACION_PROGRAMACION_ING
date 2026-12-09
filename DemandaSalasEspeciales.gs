@@ -1,7 +1,7 @@
 /************************************************************
  * ANALISIS 7: DEMANDA DE SALAS ESPECIALES
  *
- * Menú propio: "Demanda Salas Especiales".
+ * Submenú "Demanda Salas Especiales" dentro de "Revisiones Horario".
  *
  * Para cada valor único solicitado en las columnas
  *   Sala especial CLAS / AYUD / LAB   → clasificación CLASES
@@ -54,11 +54,11 @@ const DEMANDA_SALAS_CONFIG = {
  * MENÚ
  ************************************************************/
 
-function agregarMenuDemandaSalasEspeciales_(ui) {
-  ui.createMenu('Demanda Salas Especiales')
+// Submenú que se agrega dentro de "Revisiones Horario" (ver onOpen en Código.gs).
+function crearSubmenuDemandaSalasEspeciales_(ui) {
+  return ui.createMenu('Demanda Salas Especiales')
     .addItem('Calcular demanda de todas las salas especiales', 'calcularDemandaSalasEspeciales')
-    .addItem('Calcular demanda de una sala especial...', 'calcularDemandaUnaSalaEspecial')
-    .addToUi();
+    .addItem('Calcular demanda de una sala especial...', 'calcularDemandaUnaSalaEspecial');
 }
 
 function calcularDemandaSalasEspeciales() {
