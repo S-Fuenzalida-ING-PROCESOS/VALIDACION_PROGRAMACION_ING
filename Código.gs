@@ -14,6 +14,12 @@
  * 4) Generar horarios LAB/TALLER profesores
  *    Output: una hoja por RUT PROFESOR LABT
  *
+ * Submenús dentro de "Revisiones Horario":
+ * - "Demanda Salas Especiales" (DemandaSalasEspeciales.gs)
+ *    Output: DEMANDA SALAS ESP RESUMEN / DETALLE / CALENDARIO
+ * - "Mapa de Calor Horario" (MapaCalorHorario.gs)
+ *    Output: MAPA CALOR HORARIO / MAPA CALOR SALAS ESP / MAPA CALOR SALAS COMP
+ *
  * Regla transversal:
  * - Todos los análisis consideran SOLO filas con CURSO MANDANTE = "SI".
  ************************************************************/
@@ -105,14 +111,19 @@ const EXTRA_DATE_DAY_PREFIXES = [
  ************************************************************/
 
 function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('Revisiones Horario')
+  const ui = SpreadsheetApp.getUi();
+
+  ui.createMenu('Revisiones Horario')
     .addItem('Revisar disponibilidad y topes profesores', 'revisarDisponibilidadYConflictosProfesores')
     .addItem('Revisar horas y salas especiales', 'revisarHorasYSalasEspeciales')
     .addItem('Revisar evaluaciones programadas', 'revisarEvaluacionesProgramadas')
     .addItem('Generar horarios LAB/TALLER profesores', 'generarHorariosProfesoresLabT')
     .addItem('Revisar topes mismo semestre', 'revisarTopesMismoSemestre')
     .addItem('Revisar topes entre semestres', 'revisarTopesEntreSemestres')
+    .addSeparator()
+    // Submenús independientes (definidos en sus propios archivos).
+    .addSubMenu(crearSubmenuDemandaSalasEspeciales_(ui))
+    .addSubMenu(crearSubmenuMapaCalorHorario_(ui))
     .addToUi();
 }
 
